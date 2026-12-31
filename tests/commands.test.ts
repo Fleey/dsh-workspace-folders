@@ -9,7 +9,8 @@ function commands(folders: WorkspaceFolders, cwdOverride?: string) {
   const defs = folderCommands({
     folders,
     logger: recordingLogger(),
-    workingDirectory: () => cwdOverride === undefined ? undefined : { get: () => cwdOverride },
+    workspaceRegistry: () => undefined,
+    workingDirectory: () => cwdOverride === undefined ? undefined : { get: () => cwdOverride, host: () => undefined },
     changed: workspace => changed.push(workspace),
   })
   const run = async (name: string, agent: AgentLike, rawInput = ''): Promise<CommandResult> => {

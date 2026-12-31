@@ -10,13 +10,13 @@
 // so the escalated write succeeds only when this plugin pre-approves it.
 // The first run also sets `loadInstructions: true` and checks that the
 // additional directories' AGENTS.md / CLAUDE.md reach the model.
-// Run with Node >= 22.19 (type stripping on by default from Node 23.6); the
+// Run with a Node version supported by DSH (24.22.3 or later in 24.x, or >= 26.13.1). The
 // `zstd` CLI decodes the multi-frame Session logs for the audit checks.
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const [dshBin, mockModule] = process.argv.slice(2)
 if (dshBin === undefined || mockModule === undefined) {
@@ -24,7 +24,7 @@ if (dshBin === undefined || mockModule === undefined) {
   process.exit(2)
 }
 const { startMockLlmServer } = await import(pathToFileURL(mockModule).href)
-const pluginEntry = new URL('../lib/index.js', import.meta.url).pathname
+const pluginEntry = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'wsf-e2e-')))
 const dir = (name: string): string => { mkdirSync(join(root, name), { recursive: true }); return join(root, name) }

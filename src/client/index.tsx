@@ -15,7 +15,6 @@
  */
 
 import * as React from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { en, NS, zh, type FoldersKey } from './locales.ts'
 
 type FolderAccess = 'read-write' | 'read-only'
@@ -68,6 +67,7 @@ type Translate = (key: FoldersKey, params?: Record<string, string | number>) => 
 interface ControlProps {
   readonly sessionId: string
   readonly t: Translate
+  readonly useDocumentPortal: () => React.FC<{ children: React.ReactNode }>
 }
 
 /** Minimal Cordis client context surface used here. */
@@ -82,7 +82,6 @@ interface ClientContext {
         id: string
         order: number
         locale: string
-        inject: (sessionId: string) => { sessionId: string }
       },
       component: (props: ControlProps) => React.ReactElement | null,
     ): () => void
@@ -96,7 +95,7 @@ interface FolderProblem {
 }
 
 class ApiError extends Error {
-  constructor(message: string, readonly details: readonly FolderProblem[]) {
+  constructor(message: string, readonly details: readonly FolderProblem[], readonly status: number) {
     super(message)
   }
 }
@@ -112,10 +111,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     payload = await response.json() as typeof payload
   } catch {
     // response.json() failed: the Host did not answer with this plugin's JSON.
-    throw new ApiError(`HTTP ${response.status}`, [])
+    throw new ApiError(`HTTP ${response.status}`, [], response.status)
   }
   if (!response.ok || payload?.ok !== true) {
-    throw new ApiError(payload?.error ?? `HTTP ${response.status}`, payload?.details ?? [])
+    throw new ApiError(payload?.error ?? `HTTP ${response.status}`, payload?.details ?? [], response.status)
   }
   return payload.data as T
 }
@@ -127,43 +126,67 @@ const postJson = (body: object): RequestInit => ({
 })
 
 const STYLE = `
+.wsf-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;padding:0 14px;height:36px}
+.wsf-button:disabled{cursor:not-allowed;opacity:.4}
+.wsf-small{padding:0 10px;height:28px;font-size:12px;line-height:18px;border-radius:6px}
+.wsf-outline{border:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}
+.wsf-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.wsf-primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-base))}
+.wsf-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-label-secondary))}
+.wsf-dialog{box-sizing:border-box;margin:auto;padding:0;width:min(600px,calc(100vw - 48px));max-height:calc(100dvh - 48px);border:1px solid var(--dsw-alias-border-l1);border-radius:16px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;pointer-events:auto}
+.wsf-dialog::backdrop{background:var(--dsw-alias-bg-mask-1);backdrop-filter:blur(4px)}
+.wsf-panel{padding:22px 24px 24px;display:flex;flex-direction:column;gap:20px}
+.wsf-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wsf-heading h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.wsf-heading .wsf-button{width:28px;padding:0;font-size:18px;color:var(--dsw-alias-label-secondary)}
+.wsf-description{margin:12px 0 0;font-size:14px;line-height:22px}
+.wsf-button:focus-visible,.wsf-dialog :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}
 .wsf-body{display:flex;flex-direction:column;gap:12px;max-height:min(60vh,560px);overflow:auto}
 .wsf-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-.wsf-error{font-size:13px;line-height:20px;color:var(--dsw-alias-state-error-primary)}
+.wsf-error{font-size:13px;line-height:20px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
 .wsf-error ul{margin:4px 0 0;padding-left:18px}
-.wsf-list{display:flex;flex-direction:column;gap:2px}
-.wsf-row{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 8px;border-radius:var(--dsw-radius-md)}
+.wsf-list{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;margin:0;border:0}
+.wsf-row{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 8px;border-radius:8px}
 .wsf-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .wsf-row{transition:background-color .3s}
-.wsf-row.wsf-flash,.wsf-row.wsf-flash:hover{background:var(--dsw-alias-state-warn-bg,rgba(245,166,35,.16))}
-.wsf-path{flex:1;min-width:0;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:12px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.wsf-row.wsf-flash,.wsf-row.wsf-flash:hover{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent)}
+.wsf-path{flex:1;min-width:0;font-family:ui-monospace,monospace;font-size:12px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
 .wsf-tag{flex:none;font-size:11px;line-height:18px;padding:0 6px;border-radius:999px;color:var(--dsw-alias-label-secondary);border:0.5px solid var(--dsw-alias-border-l2)}
 .wsf-tag.wsf-warn{color:var(--dsw-alias-state-warn-primary)}
-.wsf-access{flex:none;display:inline-flex;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);overflow:hidden}
+.wsf-access{flex:none;display:inline-flex;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;overflow:hidden}
 .wsf-access button{border:none;background:transparent;padding:2px 8px;font-size:12px;line-height:18px;cursor:pointer;color:var(--dsw-alias-label-secondary)}
 .wsf-access button[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-weight:600}
-.wsf-remove{flex:none;border:none;background:transparent;cursor:pointer;width:24px;height:24px;border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary);font-size:16px;line-height:24px}
+.wsf-remove{flex:none;border:none;background:transparent;cursor:pointer;width:24px;height:24px;border-radius:8px;color:var(--dsw-alias-label-tertiary);font-size:16px;line-height:24px}
 .wsf-remove:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.wsf-add{display:flex;gap:8px;align-items:center}
-.wsf-add > span{flex:1;min-width:0}
+.wsf-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wsf-add input{flex:1 1 160px;min-width:0;height:34px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font:inherit;font-size:14px;color:var(--dsw-alias-label-primary)}
+.wsf-add input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .wsf-add > button{flex:none;white-space:nowrap}
-.wsf-dialog{width:min(600px,calc(100vw - 48px))!important;max-width:none!important}
 .wsf-empty{font-size:13px;color:var(--dsw-alias-label-tertiary);padding:4px 8px}
 .wsf-footer{display:flex;justify-content:flex-end;gap:8px}
-.wsf-browser{display:flex;flex-direction:column;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);overflow:hidden}
-.wsf-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:6px 8px;border-bottom:0.5px solid var(--dsw-alias-border-l2);font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:12px;color:var(--dsw-alias-label-tertiary)}
-.wsf-crumbs button{border:none;background:transparent;padding:1px 4px;border-radius:var(--dsw-radius-sm,4px);cursor:pointer;font:inherit;color:var(--dsw-alias-label-secondary)}
+.wsf-browser{display:flex;flex:none;flex-direction:column;border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;overflow:hidden}
+.wsf-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:6px 8px;border-bottom:0.5px solid var(--dsw-alias-border-l2);font-family:ui-monospace,monospace;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.wsf-crumbs button{border:none;background:transparent;padding:1px 4px;border-radius:4px;cursor:pointer;font:inherit;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
 .wsf-crumbs button:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .wsf-crumbs button[aria-current="location"]{color:var(--dsw-alias-label-primary);font-weight:600}
 .wsf-entries{display:flex;flex-direction:column;max-height:220px;min-height:64px;overflow:auto;padding:4px}
-.wsf-entry{display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;text-align:left;padding:4px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
+.wsf-entry{display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;text-align:left;padding:4px 8px;border-radius:8px;cursor:pointer;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .wsf-entry:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .wsf-entry.wsf-dim{color:var(--dsw-alias-label-tertiary)}
 .wsf-entry svg{flex:none;color:var(--dsw-alias-label-tertiary)}
-.wsf-browser-footer{display:flex;align-items:center;gap:8px;padding:6px 8px;border-top:0.5px solid var(--dsw-alias-border-l2)}
+.wsf-browser-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-top:0.5px solid var(--dsw-alias-border-l2)}
 .wsf-browser-footer > button{flex:none;white-space:nowrap}
 .wsf-hidden-toggle{display:flex;align-items:center;gap:6px;margin-right:auto;font-size:12px;color:var(--dsw-alias-label-secondary);cursor:pointer}
+@media (pointer:coarse){.wsf-add input{font-size:16px}}
+@media (max-width:480px){.wsf-dialog{width:calc(100vw - 24px)}.wsf-panel{padding:16px;gap:12px}.wsf-row{flex-wrap:wrap}.wsf-path{flex-basis:100%}.wsf-add input{flex-basis:100%}}
 `
+
+function Button({ variant, size, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant: 'outline' | 'primary' | 'ghost'
+  size?: 'sm'
+}): React.ReactElement {
+  return <button type="button" className={`wsf-button wsf-${variant}${size === 'sm' ? ' wsf-small' : ''}`} {...props} />
+}
 
 /** A path label truncated at its start; `bdi` keeps separators in reading order inside the RTL ellipsis box. */
 function PathText({ path }: { path: string }): React.ReactElement {
@@ -191,8 +214,9 @@ function PlainFolderIcon(): React.ReactElement {
  * In-app folder browser over the Host's browse-kind directory picker: one level
  * at a time, starting beside the workspace.
  */
-function FolderBrowser({ sessionId, onPick, onCancel, t }: {
+function FolderBrowser({ sessionId, busy, onPick, onCancel, t }: {
   sessionId: string
+  busy: boolean
   onPick: (path: string) => void
   onCancel: () => void
   t: Translate
@@ -221,7 +245,7 @@ function FolderBrowser({ sessionId, onPick, onCancel, t }: {
 
   const entries = listing?.entries.filter(entry => showHidden || !entry.hidden) ?? []
   return (
-    <div className="wsf-browser">
+    <div className="wsf-browser" inert={busy}>
       <div className="wsf-crumbs">
         {listing?.crumbs.map((crumb, index) => (
           <React.Fragment key={crumb.path}>
@@ -236,14 +260,13 @@ function FolderBrowser({ sessionId, onPick, onCancel, t }: {
           </React.Fragment>
         ))}
       </div>
-      <div className="wsf-entries" role="list">
+      <div className="wsf-entries" aria-busy={loading}>
         {loading && <div className="wsf-empty">{t('loading')}</div>}
         {!loading && error !== undefined && <div className="wsf-error" role="alert">{t('browseFailed', { message: error })}</div>}
         {!loading && error === undefined && entries.length === 0 && <div className="wsf-empty">{t('noSubfolders')}</div>}
         {!loading && error === undefined && entries.map(entry => (
           <button
             type="button"
-            role="listitem"
             key={entry.path}
             className={entry.hidden ? 'wsf-entry wsf-dim' : 'wsf-entry'}
             title={entry.path}
@@ -297,6 +320,59 @@ function AccessToggle({ value, onChange, t }: {
       <button type="button" aria-pressed={value === 'read-write'} onClick={() => onChange('read-write')}>{t('readWrite')}</button>
       <button type="button" aria-pressed={value === 'read-only'} onClick={() => onChange('read-only')}>{t('readOnly')}</button>
     </span>
+  )
+}
+
+/** A native modal owns the focus trap and Escape handling in the application's document. */
+function FoldersModal({ t, busy, onClose, onSave, children }: {
+  t: Translate
+  busy: boolean
+  onClose: () => void
+  onSave?: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const dialog = React.useRef<HTMLDialogElement>(null)
+  const titleId = React.useId()
+  const descriptionId = React.useId()
+  React.useLayoutEffect(() => {
+    const element = dialog.current!
+    const previous = element.ownerDocument.activeElement
+    element.showModal()
+    element.querySelector<HTMLInputElement>('.wsf-add input')?.focus()
+    return () => {
+      // The Portal may have already detached the dialog from its document.
+      element.close()
+      if (previous?.isConnected && 'focus' in previous && typeof previous.focus === 'function') previous.focus()
+    }
+  }, [])
+
+  return (
+    <dialog
+      ref={dialog}
+      className="wsf-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={event => { event.preventDefault(); if (!busy) onClose() }}
+      onClick={event => { if (event.target === event.currentTarget && !busy) onClose() }}
+      onKeyDown={event => event.stopPropagation()}
+    >
+      <div className="wsf-panel">
+        <header>
+          <div className="wsf-heading">
+            <h2 id={titleId}>{t('title')}</h2>
+            <Button variant="ghost" size="sm" aria-label={t('close')} onClick={onClose} disabled={busy}>×</Button>
+          </div>
+          <p className="wsf-description" id={descriptionId}>{t('description')}</p>
+        </header>
+        {children}
+        <div className="wsf-footer">
+          <Button variant="outline" onClick={onClose} disabled={busy}>{t(onSave ? 'cancel' : 'close')}</Button>
+          {onSave && <Button variant="primary" onClick={onSave} disabled={busy}>{busy ? t('saving') : t('save')}</Button>}
+        </div>
+      </div>
+    </dialog>
   )
 }
 
@@ -397,6 +473,7 @@ function FoldersDialog({ sessionId, state, onClose, onSaved, t }: {
     }
     const next = await api<FolderState>('save', postJson({
       sessionId,
+      workspace: state.workspace,
       directories: pending.map(({ path, access }) => ({ path, access })),
     }))
     onSaved(next)
@@ -409,22 +486,9 @@ function FoldersDialog({ sessionId, state, onClose, onSaved, t }: {
       : undefined
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('title')}
-      closeLabel={t('close')}
-      description={t('description')}
-      className="wsf-dialog"
-      footer={(
-        <div className="wsf-footer">
-          <Button variant="outline" onClick={onClose} disabled={busy}>{t('cancel')}</Button>
-          <Button variant="primary" onClick={() => void save()} disabled={busy}>{busy ? t('saving') : t('save')}</Button>
-        </div>
-      )}
-    >
-      <div className="wsf-body">
-        <div className="wsf-list">
+    <FoldersModal t={t} busy={busy} onClose={onClose} onSave={() => void save()}>
+      <div className="wsf-body" aria-busy={busy}>
+        <fieldset className="wsf-list" disabled={busy}>
           <div className="wsf-row">
             <PathText path={state.workspace} />
             <span className="wsf-tag">{t('primary')}</span>
@@ -458,13 +522,14 @@ function FoldersDialog({ sessionId, state, onClose, onSaved, t }: {
             </div>
           ))}
           {draft.length === 0 && inherited.length === 0 && <div className="wsf-empty">{t('empty')}</div>}
-        </div>
+        </fieldset>
         <div className="wsf-add">
-          <Input
+          <input
             value={input}
+            readOnly={busy}
             placeholder={t('placeholder')}
+            aria-label={t('placeholder')}
             spellCheck={false}
-            data-modal-autofocus=""
             onChange={(event) => { setRefusal(undefined); setInput(event.currentTarget.value) }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) {
@@ -483,6 +548,7 @@ function FoldersDialog({ sessionId, state, onClose, onSaved, t }: {
         {browsing && (
           <FolderBrowser
             sessionId={sessionId}
+            busy={busy}
             t={t}
             onCancel={() => setBrowsing(false)}
             onPick={(path) => { setBrowsing(false); void add(path) }}
@@ -507,52 +573,70 @@ function FoldersDialog({ sessionId, state, onClose, onSaved, t }: {
           </div>
         )}
       </div>
-    </Modal>
+    </FoldersModal>
   )
 }
 
-function FoldersControl({ sessionId, t }: ControlProps): React.ReactElement | null {
-  const [state, setState] = React.useState<FolderState>()
-  const [unavailable, setUnavailable] = React.useState(false)
-  const [open, setOpen] = React.useState(false)
+function FoldersControl({ sessionId, t, useDocumentPortal }: ControlProps): React.ReactElement | null {
+  const Portal = useDocumentPortal()
+  const [state, setState] = React.useState<FolderState | 'unavailable' | 'retry'>()
+  const [dialog, setDialog] = React.useState<'closed' | 'loading' | 'open' | { error: string }>('closed')
   React.useEffect(() => {
     const controller = new AbortController()
-    setState(undefined)
-    setUnavailable(false)
-    setOpen(false)
-    loadState(sessionId, controller.signal).then(setState, () => {
-      if (!controller.signal.aborted) setUnavailable(true)
+    loadState(sessionId, controller.signal).then(setState, (cause: unknown) => {
+      if (controller.signal.aborted) return
+      setState(cause instanceof ApiError && cause.status === 404 ? 'unavailable' : 'retry')
     })
     return () => controller.abort()
   }, [sessionId])
   // Sessions without a workspace directory have nothing to extend.
-  if (unavailable) return null
-  const count = state?.directories.length ?? 0
-  // Re-read on open so changes made with /add-dir or /remove-dir show up.
+  if (state === 'unavailable') return null
+  const count = typeof state === 'object' ? state.directories.length : 0
+  // The workspace's primary directory can change during the session. Never
+  // offer to overwrite a cached list when the latest state failed to load.
   const openDialog = (): void => {
-    loadState(sessionId).then((next) => { setState(next); setOpen(true) }, () => setOpen(true))
+    if (dialog !== 'closed') return
+    setDialog('loading')
+    loadState(sessionId).then(
+      next => { setState(next); setDialog('open') },
+      (cause: unknown) => setDialog({ error: cause instanceof Error ? cause.message : String(cause) }),
+    )
   }
+  const close = (): void => setDialog('closed')
+  const open = dialog === 'open' || typeof dialog === 'object'
   return (
     <>
+      <style>{STYLE}</style>
       <Button
         variant="ghost"
         size="sm"
-        icon={<FolderIcon />}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-busy={dialog === 'loading'}
         aria-label={t('button')}
         title={t('button')}
         disabled={state === undefined}
         onClick={openDialog}
       >
+        <FolderIcon />
         {count > 0 ? t('count', { count }) : null}
       </Button>
-      {open && state !== undefined && (
-        <FoldersDialog
-          sessionId={sessionId}
-          state={state}
-          t={t}
-          onClose={() => setOpen(false)}
-          onSaved={(next) => { setState(next); setOpen(false) }}
-        />
+      {open && (
+        <Portal>
+          {typeof dialog === 'object' ? (
+            <FoldersModal t={t} busy={false} onClose={close}>
+              <div className="wsf-error" role="alert">{t('error', { message: dialog.error })}</div>
+            </FoldersModal>
+          ) : typeof state === 'object' && (
+            <FoldersDialog
+              sessionId={sessionId}
+              state={state}
+              t={t}
+              onClose={close}
+              onSaved={(next) => { setState(next); close() }}
+            />
+          )}
+        </Portal>
       )}
     </>
   )
@@ -562,23 +646,16 @@ function FoldersControl({ sessionId, t }: ControlProps): React.ReactElement | nu
 export const inject = ['slots', 'locale']
 
 /**
- * Register copy, styles, and the composer control.
+ * Register copy and the composer control. Key the control by session so that
+ * late requests from another session cannot reopen or populate this dialog.
  * @param ctx - browser plugin context.
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'workspace-folders: copy')
-  ctx.effect(() => {
-    const style = document.createElement('style')
-    style.dataset.owner = 'dsh-workspace-folders'
-    style.textContent = STYLE
-    document.head.appendChild(style)
-    return () => style.remove()
-  }, 'workspace-folders: styles')
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left',
     id: 'dsh-workspace-folders.control',
     order: 900,
     locale: NS,
-    inject: sessionId => ({ sessionId }),
-  }, FoldersControl))
+  }, props => <FoldersControl key={props.sessionId} {...props} />))
 }

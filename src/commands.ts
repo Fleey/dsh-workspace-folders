@@ -2,8 +2,9 @@
 
 import { canonicalRoot, resolveInput } from './paths.ts'
 import { describeProblem, type EffectiveFolder, type WorkspaceFolders } from './folders.ts'
+import { workspaceDirectory, type WorkspaceDeps } from './workspace.ts'
 import type {
-  CommandInvocationLike, CommandResult, CommandsLike, FolderAccess, FolderEntry, LoggerLike, WorkingDirectoryLike,
+  CommandInvocationLike, CommandResult, CommandsLike, FolderAccess, FolderEntry, LoggerLike,
 } from './types.ts'
 
 const READ_ONLY_FLAGS = new Set(['--read-only', '--ro'])
@@ -37,10 +38,9 @@ function describe(folder: EffectiveFolder): string {
 }
 
 /** Dependencies of the command handlers. */
-export interface CommandDeps {
+export interface CommandDeps extends WorkspaceDeps {
   readonly folders: WorkspaceFolders
   readonly logger: LoggerLike
-  readonly workingDirectory: () => WorkingDirectoryLike | undefined
   /** Called after a workspace's list changed. */
   readonly changed: (workspace: string) => void
 }
@@ -53,7 +53,7 @@ export interface CommandDeps {
 export function folderCommands(deps: CommandDeps): Parameters<CommandsLike['register']>[0][] {
   const { folders } = deps
 
-  const workspaceOf = (invocation: CommandInvocationLike): string | undefined => invocation.agent.session.header.cwd
+  const workspaceOf = (invocation: CommandInvocationLike): string | undefined => workspaceDirectory(deps, invocation.agent.session)
   const baseOf = (invocation: CommandInvocationLike, workspace: string): string => {
     try {
       return deps.workingDirectory()?.get(invocation.agent.session) ?? workspace

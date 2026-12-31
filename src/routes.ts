@@ -4,7 +4,7 @@
  * handlers run.
  *
  *   GET  /api/workspace-folders/state?sessionId=<id>
- *   POST /api/workspace-folders/save   { sessionId, directories: [{ path, access }] }
+ *   POST /api/workspace-folders/save   { sessionId, workspace, directories: [{ path, access }] }
  *   POST /api/workspace-folders/pick   {}   → { path: string | null }
  *   GET  /api/workspace-folders/browse?path=<abs>|sessionId=<id>   → one directory level
  *   GET  /api/workspace-folders/resolve?sessionId=<id>&path=<typed>  → { path } | { problem }
@@ -17,10 +17,11 @@
 import { dirname, isAbsolute } from 'node:path'
 import { isFolderAccess } from './store.ts'
 import { resolveInput } from './paths.ts'
+import { workspaceDirectory, type WorkspaceDeps } from './workspace.ts'
 import type { EffectiveFolder, FolderProblem, WorkspaceFolders } from './folders.ts'
 import type {
   BrowsePickerCapabilityLike, DirectoryListingLike, DirectoryPickerLike, FetchRouteLike, FolderAccess, NativePickerCapabilityLike,
-  SandboxMode, SandboxPolicyLike, SessionLike, SessionsLike, WorkspaceRegistryLike,
+  SandboxMode, SandboxPolicyLike, SessionLike, SessionsLike,
 } from './types.ts'
 
 /** Route path prefix below the shared API channel. */
@@ -37,10 +38,9 @@ export interface FolderStateView {
 }
 
 /** Host services the routes read per request. */
-export interface RouteDeps {
+export interface RouteDeps extends WorkspaceDeps {
   readonly folders: WorkspaceFolders
   readonly sessions: () => SessionsLike | undefined
-  readonly workspaceRegistry: () => WorkspaceRegistryLike | undefined
   readonly sandboxPolicy: () => SandboxPolicyLike | undefined
   readonly directoryPicker: () => DirectoryPickerLike | undefined
   /** Called after a workspace's list changed. */
@@ -113,8 +113,7 @@ export function folderRoutes(deps: RouteDeps): FetchRouteLike[] {
   const locate = (sessionId: unknown): { readonly workspace: string; readonly session: SessionLike | undefined } => {
     if (typeof sessionId !== 'string' || sessionId === '') throw new RouteError(400, 'sessionId is required')
     const session = deps.sessions()?.get(sessionId)
-    const workspace = session?.header.cwd
-      ?? deps.workspaceRegistry()?.list().find(entry => entry.sessionIds.includes(sessionId))?.path
+    const workspace = workspaceDirectory(deps, session ?? sessionId)
     if (workspace === undefined) throw new RouteError(404, 'this session has no workspace directory')
     return { workspace, session }
   }
@@ -165,6 +164,9 @@ export function folderRoutes(deps: RouteDeps): FetchRouteLike[] {
       fetch: request => handle(async () => {
         const body = await readJson(request)
         const { workspace, session } = locate(body.sessionId)
+        if (body.workspace !== undefined && body.workspace !== workspace) {
+          throw new RouteError(409, 'The workspace directory changed. Reopen Working directories before saving.')
+        }
         const requested = parseRequestedDirectories(body.directories)
           .map(({ path, access }) => ({ path: resolveInput(path, workspace), access }))
         const validation = deps.folders.validate(workspace, requested, deps.folders.store.get(workspace))

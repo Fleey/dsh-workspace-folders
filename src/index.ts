@@ -26,6 +26,7 @@ import { readFolderInstructions, renderInstructionsContext } from './instruction
 import { folderRoutes } from './routes.ts'
 import { FolderStore } from './store.ts'
 import type { PluginContext } from './types.ts'
+import { workspaceDirectory } from './workspace.ts'
 
 export type { Config } from './config.ts'
 
@@ -44,7 +45,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     ctx.logger.info('additional directories of %s: %o', workspace, folders.store.get(workspace).map(entry => entry.path))
   }
   const sandboxPolicy = () => ctx.get('sandboxPolicy')
-  const workingDirectory = () => ctx.get('workingDirectory')
+  const workspaceDeps = {
+    workspaceRegistry: () => ctx.get('workspaceRegistry'),
+    workingDirectory: () => ctx.get('workingDirectory'),
+  }
 
   ctx.inject(['systemPrompt'], (scope) => {
     const order = scope.systemPrompt.getContextOrder('SANDBOX_POLICY') + 1
@@ -54,9 +58,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       required: true,
       interpolate: false,
       text: (assembly) => {
-        const session = assembly.agent?.session
-        const workspace = session?.header.cwd
-        if (session === undefined || workspace === undefined) return ''
+        const session = assembly.session ?? assembly.agent?.session
+        if (session === undefined) return ''
+        const workspace = workspaceDirectory(workspaceDeps, session)
+        if (workspace === undefined) return ''
         return renderFoldersContext(
           workspace,
           folders.effective(workspace),
@@ -74,7 +79,9 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       required: true,
       interpolate: false,
       text: (assembly) => {
-        const workspace = assembly.agent?.session.header.cwd
+        const session = assembly.session ?? assembly.agent?.session
+        if (session === undefined) return ''
+        const workspace = workspaceDirectory(workspaceDeps, session)
         if (workspace === undefined) return ''
         const instructions = readFolderInstructions(folders.effective(workspace), config.maxInstructionBytes)
         return renderInstructionsContext(instructions, config.maxInstructionBytes)
@@ -82,13 +89,13 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     })
   })
 
-  const approver = new WriteApprover({ folders, logger: ctx.logger, sandboxPolicy, workingDirectory })
+  const approver = new WriteApprover({ folders, logger: ctx.logger, sandboxPolicy, ...workspaceDeps })
   ctx.on('tools/execute', (exec, next) => approver.aroundExecute(exec, next))
   // Ahead of the interactive answerers, which never delegate once they prompt.
   ctx.on('approval/request', (request, next) => approver.answer(request, next), { prepend: true })
 
   ctx.inject(['commands'], (scope) => {
-    for (const command of folderCommands({ folders, logger: ctx.logger, workingDirectory, changed })) {
+    for (const command of folderCommands({ folders, logger: ctx.logger, ...workspaceDeps, changed })) {
       try {
         scope.commands.register(command)
       } catch (error) {
@@ -103,7 +110,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       changed,
       sandboxPolicy,
       sessions: () => ctx.get('sessions'),
-      workspaceRegistry: () => ctx.get('workspaceRegistry'),
+      ...workspaceDeps,
       directoryPicker: () => ctx.get('directoryPicker'),
     })
     for (const route of routes) scope.connection.fetch.register(route)

@@ -1,5 +1,5 @@
 /**
- * Structural views of the DeepSeek Harness 0.2.1 Host services this plugin
+ * Structural views of the DeepSeek Harness 0.4 Host services this plugin
  * uses. Only the members read here are declared; the running Host supplies
  * the real services, so these types never ship at runtime.
  */
@@ -29,8 +29,9 @@ export interface AgentLike {
   readonly session: SessionLike
 }
 
-/** Prompt-assembly context; `agent` is merged in by `@deepseek-ai/dsh-agent`. */
+/** Prompt assembly may also run without an agent. */
 export interface AssembleContextLike {
+  readonly session?: SessionLike | undefined
   readonly agent?: AgentLike | undefined
 }
 
@@ -54,6 +55,7 @@ export interface SandboxPolicyLike {
 /** `ctx.workingDirectory` (`@deepseek-ai/dsh-working-directory`). */
 export interface WorkingDirectoryLike {
   get(session: SessionLike): string
+  host(session: SessionLike): { readonly id: string; readonly cwd: string } | undefined
 }
 
 /** Settled slash-command outcome (`@deepseek-ai/dsh-commands`). */
@@ -91,14 +93,15 @@ export interface ConnectionLike {
   readonly fetch: { register(route: FetchRouteLike): () => Promise<void> }
 }
 
-/** `ctx.sessions` (`@deepseek-ai/dsh-session`). */
+/** `ctx.sessions` (`@deepseek-ai/dsh-session-store`). */
 export interface SessionsLike {
   get(id: string): SessionLike | undefined
 }
 
 /** `ctx.workspaceRegistry` (`@deepseek-ai/dsh-workspace`). */
 export interface WorkspaceRegistryLike {
-  list(): readonly { readonly id: string; readonly path: string; readonly sessionIds: readonly string[] }[]
+  resolveBySession(sessionId: string): { readonly defaultEnvironmentId: string } | undefined
+  readonly environments: { mainDirectory(id: string): string }
 }
 
 /** One directory row of a browse listing (`@deepseek-ai/dsh-host-directory-picker/types`). */
@@ -140,6 +143,7 @@ export interface ToolExecutionLike {
   readonly name: string
   readonly arguments: unknown
   readonly agent?: AgentLike | undefined
+  readonly host?: { readonly id: string; readonly cwd?: string } | undefined
 }
 
 /** Approval request seen by `approval/request` (`@deepseek-ai/dsh-user-approval`). */

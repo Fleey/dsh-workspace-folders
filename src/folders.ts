@@ -73,7 +73,7 @@ export class WorkspaceFolders {
    * workspace's own list; a workspace entry overrides a global entry for the
    * same path. Folders equal to or inside the workspace are omitted because
    * the workspace already covers them.
-   * @param workspace - the Session's original project directory.
+   * @param workspace - the main directory of the owning workspace or the standalone Session's project.
    * @returns the effective folders in display order.
    */
   effective(workspace: string): EffectiveFolder[] {
@@ -94,7 +94,7 @@ export class WorkspaceFolders {
    * pre-approved: pre-approval is enabled, the standing sandbox mode is
    * `workspace-write`, and the canonical target lies under an existing
    * read-write folder.
-   * @param workspace - the Session's original project directory.
+   * @param workspace - the main directory of the owning workspace or the standalone Session's project.
    * @param mode - the Session's standing sandbox mode.
    * @param target - canonical absolute target path.
    * @returns the granting folder, or undefined when the user must decide.
@@ -158,7 +158,7 @@ export class WorkspaceFolders {
 /**
  * Model-facing description of the additional folders, or empty text when the
  * workspace has none.
- * @param workspace - the Session's original project directory.
+ * @param workspace - the main directory of the owning workspace or the standalone Session's project.
  * @param folders - effective folders for that workspace.
  * @param mode - the Session's standing sandbox mode, when a sandbox policy is composed.
  * @param autoApproveWrites - whether write/edit escalations into read-write folders are pre-approved.

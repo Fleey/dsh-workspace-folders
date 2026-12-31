@@ -15,8 +15,9 @@
 import { resolve } from 'node:path'
 import { canonicalTarget } from './paths.ts'
 import { FILE_WRITE_TOOLS, FULL_ACCESS, type WorkspaceFolders } from './folders.ts'
+import { workspaceDirectory, type WorkspaceDeps } from './workspace.ts'
 import type {
-  AgentLike, ApprovalOutcome, ApprovalRequestLike, LoggerLike, SandboxPolicyLike, ToolExecutionLike, WorkingDirectoryLike,
+  AgentLike, ApprovalOutcome, ApprovalRequestLike, LoggerLike, SandboxPolicyLike, ToolExecutionLike,
 } from './types.ts'
 
 /** Reason prefix `dsh-sandbox` writes for an escalation to full access. */
@@ -29,15 +30,15 @@ interface TrackedCall {
 }
 
 /** Host services the approver reads at decision time. */
-export interface ApproverDeps {
+export interface ApproverDeps extends WorkspaceDeps {
   readonly folders: WorkspaceFolders
   readonly logger: LoggerLike
   readonly sandboxPolicy: () => SandboxPolicyLike | undefined
-  readonly workingDirectory: () => WorkingDirectoryLike | undefined
 }
 
 function trackable(exec: ToolExecutionLike): TrackedCall | undefined {
-  if (exec.agent === undefined || !FILE_WRITE_TOOLS.has(exec.name)) return undefined
+  // A remote file can have the same absolute path as a granted local file.
+  if (exec.host !== undefined || exec.agent === undefined || !FILE_WRITE_TOOLS.has(exec.name)) return undefined
   const args = exec.arguments
   if (typeof args !== 'object' || args === null) return undefined
   const { file_path: filePath, sandbox_permissions: requested } = args as { file_path?: unknown; sandbox_permissions?: unknown }
@@ -93,15 +94,17 @@ export class WriteApprover {
 
   private grantFor(call: TrackedCall): { readonly target: string; readonly folder: string } | undefined {
     const { session } = call.agent
-    const workspace = session.header.cwd
+    const workspace = workspaceDirectory(this.deps, session)
     const policy = this.deps.sandboxPolicy()
     if (workspace === undefined || policy === undefined) return undefined
-    let base = workspace
+    let base: string | undefined
     try {
-      base = this.deps.workingDirectory()?.get(session) ?? workspace
+      base = this.deps.workingDirectory()?.get(session) ?? session.header.cwd
     } catch {
-      // No committed working directory; relative paths resolve against the workspace.
+      // A guessed base could grant a write to a different file.
+      return undefined
     }
+    if (base === undefined) return undefined
     const target = canonicalTarget(resolve(base, call.filePath))
     const folder = this.deps.folders.writeGrant(workspace, policy.resolve({ session }).mode, target)
     return folder === undefined ? undefined : { target, folder: folder.path }

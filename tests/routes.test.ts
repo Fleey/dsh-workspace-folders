@@ -7,6 +7,7 @@ function routes(overrides: Partial<RouteDeps> & Pick<RouteDeps, 'folders'>) {
   const changed: string[] = []
   const list = folderRoutes({
     sessions: () => undefined,
+    workingDirectory: () => undefined,
     workspaceRegistry: () => undefined,
     sandboxPolicy: () => policy('workspace-write'),
     directoryPicker: () => undefined,
@@ -60,15 +61,42 @@ describe('routes', () => {
     expect(changed).toEqual([tree.path('ws')])
   })
 
-  it('finds an inactive session through the workspace registry', async () => {
+  it('finds an inactive session through its owning workspace environment', async () => {
     const tree = tempTree('ws')
     const { call } = routes({
       folders: makeFolders(tree.root),
-      workspaceRegistry: () => ({ list: () => [{ id: 'w1', path: tree.path('ws'), sessionIds: ['cold'] }] }),
+      workspaceRegistry: () => ({
+        resolveBySession: id => id === 'cold' ? { defaultEnvironmentId: 'env1' } : undefined,
+        environments: { mainDirectory: id => { expect(id).toBe('env1'); return tree.path('ws') } },
+      }),
     })
     const { status, body } = await call('/api/workspace-folders/state?sessionId=cold')
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ workspace: tree.path('ws'), sandboxMode: null })
+    expect((await call('/api/workspace-folders/state?sessionId=unknown')).status).toBe(404)
+  })
+
+  it('rejects a stale save when the workspace main directory changed while editing', async () => {
+    const tree = tempTree('original', 'first', 'second', 'extra')
+    const folders = makeFolders(tree.root)
+    let main = tree.path('first')
+    const { call, changed } = routes({
+      folders,
+      sessions: () => ({ get: id => ({ id, header: { cwd: tree.path('original') } }) }),
+      workspaceRegistry: () => ({
+        resolveBySession: () => ({ defaultEnvironmentId: 'env1' }),
+        environments: { mainDirectory: () => main },
+      }),
+    })
+    const state = await call('/api/workspace-folders/state?sessionId=s1')
+    expect(state.body.data).toMatchObject({ workspace: main })
+    const draft = { sessionId: 's1', workspace: main, directories: [{ path: tree.path('extra'), access: 'read-write' }] }
+    main = tree.path('second')
+    expect((await call('/api/workspace-folders/save', post(draft))).status).toBe(409)
+    expect(changed).toEqual([])
+    expect(folders.store.get(main)).toEqual([])
+    expect((await call('/api/workspace-folders/save', post({ ...draft, workspace: main }))).status).toBe(200)
+    expect(folders.store.get(main)).toEqual(draft.directories)
   })
 
   it('rejects bad requests with actionable errors and writes nothing', async () => {

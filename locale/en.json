@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Workspace folders",
+    "description": "Use Working directories beside the message box or /add-dir to share extra local folders with the model. By default, the plugin pre-approves write and edit requests for read-write folders in workspace-write mode. Use --read-only to keep normal approval checks."
+  }
+}

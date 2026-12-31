@@ -1,10 +1,12 @@
 # dsh-workspace-folders
 
-> A DeepSeek Harness (DSH) plugin that gives a workspace **multiple working directories**, like Claude's additional directories: add other folders to a workspace from a composer button or `/add-dir`, and the model can read them and (for read-write folders) edit them with pre-approved sandbox escalation. Works with DSH NEXT, DSH Desktop and `dsh web` on DSH `0.2.1-alpha.5`.
+> A DeepSeek Harness (DSH) plugin for **additional local working directories**. Use the composer button or `/add-dir` to share folders with the model and optionally pre-approve file edits. Version 0.2.0 targets DSH `^0.4.0-rc.1` and has been tested against `0.4.0-rc.1` and `0.4.0-rc.2`.
 
 为 DeepSeek Harness（DSH）工作区添加**多个工作目录**的插件，效果类似 Claude 的 additional directories / `/add-dir`：除了工作区本身的目录，还可以把其他目录（例如共享库、文档仓库、另一个前端项目）加入同一个工作区，让模型一起读写。
 
-适配 DSH `0.2.1-alpha.5`（DSH NEXT 2.0.18-next、DSH Desktop Beta）。不修改上游代码，只通过官方扩展点组合：`systemPrompt.context`、`tools/execute`、`approval/request`、`commands`、`connection.fetch`，以及 Web 客户端的 `conversation.input.left` 槽位。
+插件 `0.2.0` 支持 DSH `^0.4.0-rc.1`，已验证 DSH NEXT 2.0.31-next 内置的 `0.4.0-rc.1` 和 npm 的 `0.4.0-rc.2`。使用 DSH `0.2.1-alpha.5` 的用户可固定安装 `github:Fleey/dsh-workspace-folders#e628a67b208dd3a9efe94897b0bbb2f88bfe6bb2`。
+
+新版通过 `workspaceRegistry.resolveBySession()` 找到会话所属的工作区，使用默认环境的主目录读取原有配置。插件不改写 DSH 自带的环境目录或沙箱规则，无需迁移现有的 `workspace-folders.json`。下方截图来自早期版本，按钮与对话框的外观会随 DSH 版本略有差异。
 
 ## 截图
 
@@ -121,7 +123,8 @@ dsh plugin --profile desktop add link:"$PWD"
 
 ## 限制
 
-- 额外目录按**工作区**生效（以会话创建时的工作区目录为准），不是单个会话。
+- 额外目录按**工作区的主目录路径**保存。主目录相同的工作区共享一份设置。更换主目录后，插件使用新路径对应的设置。没有归属工作区的会话（例如 headless）沿用会话创建时的目录。相对路径按会话当前工作目录解析。
+- 插件只管理本机目录。会话切换到远程执行主机后，插件不向模型提供本机目录列表及指令，也不会自动批准远程文件写入。
 - `@` 文件引用补全、技能发现仍只看工作区目录本身；需要时请让模型用绝对路径访问额外目录。
 - DSH 自带的 AGENTS.md 读取只看工作区目录。额外目录的指令文件需开启 `loadInstructions`，且只读取额外目录根部的一个文件：子目录中的 `AGENTS.md`、以及 `AGENTS.local.md` / `CLAUDE.local.md` 本地覆盖文件都不会读取；内容放在运行时上下文中，不会像工作区指令那样按目录逐级合并。
 - 如果某个额外目录恰好是工作区的上级目录（例如项目根），DSH 自身可能已经读取了它的 `AGENTS.md`，开启 `loadInstructions` 后同一内容会出现两次。
@@ -146,13 +149,14 @@ npm run check       # 以上三项
 node scripts/smoke-headless.mts <path-to>/@deepseek-ai/dsh/lib/bin.js <deepseek-harness>/packages/test-support/llm-mock-server/src/index.ts
 ```
 
-需要 Node ≥ 22.19 和 `zstd` 命令行工具。
+运行 DSH 0.4.0-rc 的冒烟测试需 Node `^24.22.3 || >=26.13.1` 和 `zstd` 命令行工具。建议使用对应 DSH 版本的模拟服务器。
 
 ### 结构
 
 | 文件 | 作用 |
 |---|---|
 | `src/index.ts` | 插件入口：挂载上下文、自动批准、命令、路由（所有 Host 服务均为可选） |
+| `src/workspace.ts` | 统一确定已加载和未加载会话所属工作区的本机主目录 |
 | `src/folders.ts` | 生效目录计算、校验、写入授权判断、模型上下文文本 |
 | `src/instructions.ts` | 读取额外目录根部的 `AGENTS.md` / `CLAUDE.md`，生成有字节上限的指令上下文 |
 | `src/approval.ts` | 跟踪提权的 `write`/`edit` 调用，应答匹配的审批请求 |

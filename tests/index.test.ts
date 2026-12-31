@@ -31,7 +31,7 @@ function fakeContext() {
       return () => {}
     },
   } as unknown as PluginContext
-  return { ctx, contexts, commands, routes, listeners }
+  return { ctx, contexts, commands, routes, listeners, services }
 }
 
 describe('plugin entry', () => {
@@ -64,7 +64,11 @@ describe('plugin entry', () => {
 
   it('describes folders added by command in the next model context', async () => {
     const tree = tempTree('ws', 'lib')
-    const { ctx, contexts } = fakeContext()
+    const { ctx, contexts, services } = fakeContext()
+    services.workspaceRegistry = {
+      resolveBySession: () => ({ defaultEnvironmentId: 'env' }),
+      environments: { mainDirectory: () => tree.path('ws') },
+    }
     const registered: Parameters<CommandsLike['register']>[0][] = []
     const withCommands = {
       ...ctx,
@@ -74,9 +78,24 @@ describe('plugin entry', () => {
       } as ScopedContext)),
     } as PluginContext
     apply(withCommands, { storeFile: tree.path('store.json') })
-    const agent = makeAgent(tree.path('ws'))
+    const agent = makeAgent(tree.path('original'))
     await registered.find(command => command.name === 'add-dir')?.handler({ agent, rawInput: tree.path('lib') })
+    expect(contexts[0]?.text({ session: agent.session })).toContain(`alongside ${JSON.stringify(tree.path('ws'))}`)
     expect(contexts[0]?.text({ agent })).toContain(`- ${JSON.stringify(tree.path('lib'))} (read-write)`)
+  })
+
+  it('withholds local folder context and instructions while a remote host is selected', () => {
+    const tree = tempTree('ws', 'extra')
+    writeFileSync(tree.path('extra/AGENTS.md'), 'local rules')
+    const { ctx, contexts, services } = fakeContext()
+    const session = makeAgent(tree.path('ws')).session
+    apply(ctx, {
+      storeFile: tree.path('store.json'), loadInstructions: true,
+      globalDirectories: [{ path: tree.path('extra'), access: 'read-only' }],
+    })
+    expect(contexts[1]?.text({ session })).toContain('local rules')
+    services.workingDirectory = { host: () => ({ id: 'remote', cwd: tree.path('ws') }) }
+    expect(contexts.map(context => context.text({ session }))).toEqual(['', ''])
   })
 
   it('adds folder instructions as a second context only when loadInstructions is set', async () => {

@@ -1,6 +1,6 @@
 import { symlinkSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { WriteApprover } from '../src/approval.ts'
+import { WriteApprover, type ApproverDeps } from '../src/approval.ts'
 import type { AgentLike, ApprovalOutcome, SandboxMode, ToolExecutionLike } from '../src/types.ts'
 import { makeAgent, makeFolders, policy, recordingLogger, tempTree } from './helpers.ts'
 
@@ -15,14 +15,16 @@ async function setup(mode: SandboxMode = 'workspace-write', workingDirectory?: s
     { path: tree.path('ro'), access: 'read-only' },
   ])
   const logger = recordingLogger()
-  const approver = new WriteApprover({
+  const deps: ApproverDeps = {
     folders,
     logger,
     sandboxPolicy: () => policy(mode),
-    workingDirectory: () => cwd === undefined ? undefined : { get: () => cwd },
-  })
+    workspaceRegistry: () => undefined,
+    workingDirectory: () => cwd === undefined ? undefined : { get: () => cwd, host: () => undefined },
+  }
+  const approver = new WriteApprover(deps)
   const agent = makeAgent(tree.path('ws'))
-  return { tree, approver, agent, logger }
+  return { tree, approver, agent, logger, deps }
 }
 
 function write(agent: AgentLike, filePath: string, extra: Record<string, unknown> = {}, name = 'write'): ToolExecutionLike {
@@ -67,6 +69,34 @@ describe('WriteApprover', () => {
     const unmoved = await setup('workspace-write')
     expect(await dispatch(unmoved.approver, write(unmoved.agent, 'a.txt'))).toBe('rejected')
     expect(await dispatch(unmoved.approver, write(unmoved.agent, '../rw/a.txt'))).toBe('allowed-once')
+  })
+
+  it('checks the owning environment for grants and the current checkout for relative paths', async () => {
+    const { tree, deps } = await setup('workspace-write', 'outside')
+    const agent = makeAgent(tree.path('rw'))
+    const approver = new WriteApprover({
+      ...deps,
+      workspaceRegistry: () => ({
+        resolveBySession: () => ({ defaultEnvironmentId: 'env' }),
+        environments: { mainDirectory: () => tree.path('ws') },
+      }),
+    })
+    expect(await dispatch(approver, write(agent, '../rw/file'))).toBe('allowed-once')
+    expect(await dispatch(approver, write(agent, 'file'))).toBe('rejected')
+  })
+
+  it('does not apply local grants on an execution host or with an unknown relative base', async () => {
+    const { tree, approver, agent, deps } = await setup()
+    const host = { id: 'other-machine', cwd: tree.path('ws') }
+    const call = write(agent, tree.path('rw/file'))
+    expect(await dispatch(approver, { ...call, host })).toBe('rejected')
+    const remote = new WriteApprover({ ...deps, workingDirectory: () => ({ get: () => host.cwd, host: () => host }) })
+    expect(await dispatch(remote, call)).toBe('rejected')
+    const unknown = new WriteApprover({
+      ...deps,
+      workingDirectory: () => ({ get: () => { throw new Error('no directory') }, host: () => undefined }),
+    })
+    expect(await dispatch(unknown, write(agent, '../rw/file'))).toBe('rejected')
   })
 
   it('delegates everything it does not own', async () => {
